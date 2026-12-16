@@ -97,6 +97,13 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
+          set -euo pipefail
+          # Use the Ubuntu server meant for GitHub's machines: the public ones can be
+          # hours behind each other, and then packages are missing.
+          sed -i -E 's#http://(archive|security)\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
+            /etc/apt/sources.list.d/ubuntu.sources
+          grep -q azure.archive.ubuntu.com /etc/apt/sources.list.d/ubuntu.sources
+          echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates git curl file squashfs-tools
 
