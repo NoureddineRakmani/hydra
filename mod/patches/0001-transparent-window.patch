@@ -1,0 +1,29 @@
+diff --git a/crates/hydra-gpui/src/main.rs b/crates/hydra-gpui/src/main.rs
+index 68053a8..4e12193 100644
+--- a/crates/hydra-gpui/src/main.rs
++++ b/crates/hydra-gpui/src/main.rs
+@@ -498,6 +498,8 @@ fn main() {
+                 .display_id(display.as_ref().map(|d| d.id()))
+                 // the minimum window size
+                 .window_min_size(Some(size(px(1024.), px(600.))))
++                // transparent-window mod: custom themes can show the desktop
++                .linux_window_background(gpui::LinuxWindowBackground::Transparent)
+                 .inactive_frame_interval(None);
+             // launching in Big Picture: the main window waits, unseen, for
+             // Big Picture to close (--hidden opens neither; the
+diff --git a/crates/hydra-gpui/src/shell.rs b/crates/hydra-gpui/src/shell.rs
+index 1156a7b..f77ad03 100644
+--- a/crates/hydra-gpui/src/shell.rs
++++ b/crates/hydra-gpui/src/shell.rs
+@@ -1293,7 +1293,10 @@ impl Render for Shell {
+             .size_full()
+             .flex()
+             .flex_col()
+-            .bg(theme::hex(theme::BACKGROUND))
++            // transparent-window mod: no solid base on Linux
++            .when(!cfg!(target_os = "linux"), |d| {
++                d.bg(theme::hex(theme::BACKGROUND))
++            })
+             .map(theme::root_font)
+             // the body font size and Noto Sans' natural line height:
+             // window-level layers (modals) inherit these instead of GPUI's

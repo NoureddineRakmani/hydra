@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Starts my modded Hydra 5. Checks this fork for a newer build first; if that
+# fails (offline, GitHub down), it starts the version already here.
+set -uo pipefail
+REPO=NoureddineRakmani/hydra
+DIR="${XDG_DATA_HOME:-$HOME/.local/share}/hydra-mod"
+APP="$DIR/Hydra-Mod.AppImage"
+mkdir -p "$DIR"
+
+update() (
+  set -euo pipefail
+  json=$(curl -fsS --max-time 6 "https://api.github.com/repos/$REPO/releases/latest")
+  tag=$(jq -r .tag_name <<<"$json")
+  [[ "$tag" == *-mod.* ]] || exit 0
+  [ -x "$APP" ] && [ "$(cat "$DIR/version" 2>/dev/null)" = "$tag" ] && exit 0
+  asset=$(jq -r '[.assets[] | select(.name | endswith(".AppImage"))][0] | "\(.browser_download_url) \(.digest // "")"' <<<"$json")
+  read -r url digest <<<"$asset"
+  [[ "$url" == "https://github.com/$REPO/"* && "$digest" == sha256:* ]] || exit 1
+  command -v notify-send >/dev/null && notify-send -a Hydra "Hydra (mod)" "Downloading $tag" || true
+  tmp=$(mktemp "$DIR/download.XXXXXX"); trap 'rm -f "$tmp"' EXIT
+  curl -fsSL --retry 2 -o "$tmp" "$url"
+  echo "${digest#sha256:}  $tmp" | sha256sum -c --quiet -
+  chmod 755 "$tmp"; mv -f "$tmp" "$APP"; trap - EXIT
+  echo "$tag" > "$DIR/version"
+)
+update || echo "hydra-mod: could not check for updates" >&2
+[ -x "$APP" ] || { echo "hydra-mod: no build downloaded yet" >&2; exit 1; }
+exec "$APP" "$@"

@@ -1,0 +1,228 @@
+name: Build my Hydra
+
+# Every 6 hours (or when I push a change, or press "Run workflow"):
+#   1. Finds the newest stable Hydra 5 release that has a Linux AppImage.
+#   2. Downloads its source and applies my changes from mod/patches/.
+#   3. Compiles only the main program, and puts it in the official AppImage.
+#   4. On main: publishes it as a release here. Other branches: keeps it as a test artifact.
+# If a patch no longer fits, it opens an issue here. The official Hydra is never replaced.
+
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main, hydra5-mod]
+    paths:
+      - "mod/**"
+      - ".github/workflows/build-my-hydra.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-my-hydra-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: hydralauncher/hydra
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+      asset: ${{ steps.find.outputs.asset }}
+      digest: ${{ steps.find.outputs.digest }}
+      key: ${{ steps.find.outputs.key }}
+      skip: ${{ steps.find.outputs.skip }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Keep the 6-hour schedule switched on
+        # GitHub turns off scheduled runs after 60 days without commits; this resets that timer.
+        continue-on-error: true
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/build-my-hydra.yml/enable"
+
+      - name: Find the newest Hydra release
+        id: find
+        run: |
+          set -euo pipefail
+          best=$(gh api "repos/${UPSTREAM_REPO}/releases?per_page=50" | jq -c '
+            [ .[] | select((.draft or .prerelease) | not)
+              | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+              | { tag: .tag_name, v: (.tag_name[1:] | split(".") | map(tonumber)),
+                  a: ([ .assets[] | select(.name | test("^Hydra-Neo-.*-x86_64\\.AppImage$")) ][0]) }
+              | select(.a != null and .v[0] >= 5) ] | sort_by(.v) | last // {}')
+          tag=$(jq -r '.tag // empty' <<<"$best")
+          [ -n "$tag" ] || { echo "::error::No Hydra 5 release with a Linux AppImage found."; exit 1; }
+          key="${tag}@${GITHUB_SHA}"
+          last=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=1" --jq '.[0].body // ""' \
+            | grep -oP 'mod-key: \K\S+' || true)
+          skip=false
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$key" = "$last" ]; then skip=true; fi
+          {
+            echo "tag=$tag"
+            echo "asset=$(jq -r .a.browser_download_url <<<"$best")"
+            echo "digest=$(jq -r '.a.digest // ""' <<<"$best")"
+            echo "key=$key"
+            echo "skip=$skip"
+          } >> "$GITHUB_OUTPUT"
+          echo "Hydra $tag, skip=$skip"
+
+  build:
+    needs: check
+    if: needs.check.outputs.skip == 'false'
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 330
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      # The public servers the official app uses. The analytics and self-update
+      # settings are left out, so this build sends no analytics and never
+      # replaces itself with the official one.
+      MAIN_VITE_API_URL: https://hydra-api-us-east-1.losbroxas.org
+      MAIN_VITE_AUTH_URL: https://auth.hydra.losbroxas.org
+      MAIN_VITE_CHECKOUT_URL: https://checkout.hydralauncher.gg
+    steps:
+      - name: Install git and packing tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git curl file squashfs-tools
+
+      - name: Download Hydra's source for that release
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ needs.check.outputs.tag }}
+          persist-credentials: false
+
+      - name: Check out my changes
+        uses: actions/checkout@v6
+        with:
+          path: .mine
+          sparse-checkout: mod
+          persist-credentials: false
+
+      - name: Apply my changes (mod/patches)
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory '*'
+          # The patches were made on the version in mod/hydra-base; git needs it to merge (--3way).
+          base=$(tr -d '[:space:]' < .mine/mod/hydra-base)
+          if [ "$base" != "$TAG" ]; then
+            git fetch -q --depth 1 origin "refs/tags/$base" || echo "::warning::Could not download Hydra $base."
+          fi
+          for p in .mine/mod/patches/*.patch; do
+            echo "Applying $(basename "$p")"
+            git apply --3way --whitespace=nowarn "$p" \
+              || { echo "::error::$(basename "$p") no longer fits Hydra $TAG."; exit 1; }
+          done
+          git diff --cached --stat
+
+      - name: Install what Hydra needs to compile
+        uses: ./.github/actions/linux-deps
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: my-hydra
+
+      - name: Compile
+        run: cargo build --release --locked -p hydra-gpui
+
+      - name: Put it in the official AppImage
+        env:
+          ASSET: ${{ needs.check.outputs.asset }}
+          DIGEST: ${{ needs.check.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p pack dist && cd pack
+          curl -fsSL --retry 3 -o official.AppImage "$ASSET"
+          if [ -n "$DIGEST" ]; then echo "${DIGEST#sha256:}  official.AppImage" | sha256sum -c -; fi
+          chmod +x official.AppImage
+          offset=$(./official.AppImage --appimage-offset)
+          head -c "$offset" official.AppImage > runtime
+          unsquashfs -q -n -o "$offset" -d root official.AppImage
+          install -m 755 ../target/release/hydra root/usr/bin/hydra
+          strip root/usr/bin/hydra
+          patchelf --set-rpath '$ORIGIN/../lib' root/usr/bin/hydra
+          if LD_LIBRARY_PATH= ldd root/usr/bin/hydra | grep 'not found'; then
+            echo "::error::The program needs libraries the AppImage doesn't have."; exit 1
+          fi
+          out="../dist/Hydra-Mod-${TAG#v}-${GITHUB_RUN_NUMBER}-x86_64.AppImage"
+          mksquashfs root root.sqfs -comp zstd -b 131072 -root-owned -noappend -quiet -no-progress
+          cat runtime root.sqfs > "$out"
+          chmod +x "$out"
+          [ "$("$out" --appimage-offset)" = "$offset" ]
+          cd ../dist && sha256sum ./*.AppImage | sed 's# \./# #' > SHA256SUMS && cat SHA256SUMS
+
+      - name: Keep the result
+        uses: actions/upload-artifact@v6
+        with:
+          name: hydra-mod
+          path: dist/*
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [check, build]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.check.outputs.tag }}
+      KEY: ${{ needs.check.outputs.key }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: hydra-mod
+          path: dist
+      - name: Publish the release
+        run: |
+          set -euo pipefail
+          printf 'Unofficial build of [Hydra %s](https://github.com/%s/releases/tag/%s) with my changes (mod/patches). Not supported by the Hydra team.\n\n<!-- mod-key: %s -->\n' \
+            "$TAG" "$UPSTREAM_REPO" "$TAG" "$KEY" > notes.md
+          gh release create "${TAG}-mod.${GITHUB_RUN_NUMBER}" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Hydra ${TAG#v} (my mod)" --notes-file notes.md --latest dist/*
+
+  notify:
+    needs: [check, build, publish]
+    if: always() && github.ref == 'refs/heads/main' && needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TITLE: "Automatic build failed: my Hydra did not update"
+      FAILED: ${{ contains(needs.*.result, 'failure') }}
+      OK: ${{ needs.publish.result == 'success' }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - name: Open or close the failure notice
+        run: |
+          set -uo pipefail
+          url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          num=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
+          if [ "$FAILED" = true ]; then
+            body="No new build came out for Hydra ${TAG:-unknown}. Run: $url"
+            if [ -n "$num" ]; then gh issue comment "$num" -R "$GITHUB_REPOSITORY" --body "$body"
+            else gh issue create -R "$GITHUB_REPOSITORY" --title "$TITLE" --body "$body"; fi
+          elif [ "$OK" = true ] && [ -n "$num" ]; then
+            gh issue close "$num" -R "$GITHUB_REPOSITORY" --comment "Fixed: $url"
+          fi
