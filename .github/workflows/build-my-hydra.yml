@@ -86,9 +86,9 @@ jobs:
       TAG: ${{ needs.check.outputs.tag }}
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_RELEASE_LTO: "false"
-      # The public servers the official app uses. The analytics and self-update
-      # settings are left out, so this build sends no analytics and never
-      # replaces itself with the official one.
+      # The public servers the official app uses. The analytics settings are left
+      # out, so this build sends no analytics. Hydra's own updater is turned off
+      # by mod/patches/0002-no-self-update.patch.
       MAIN_VITE_API_URL: https://hydra-api-us-east-1.losbroxas.org
       MAIN_VITE_AUTH_URL: https://auth.hydra.losbroxas.org
       MAIN_VITE_CHECKOUT_URL: https://checkout.hydralauncher.gg

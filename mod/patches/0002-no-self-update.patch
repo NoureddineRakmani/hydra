@@ -1,0 +1,18 @@
+diff --git a/crates/hydra-update/src/lib.rs b/crates/hydra-update/src/lib.rs
+index 4ddd0dd..d581c98 100644
+--- a/crates/hydra-update/src/lib.rs
++++ b/crates/hydra-update/src/lib.rs
+@@ -71,11 +71,8 @@ impl Config {
+         let releases_feed = match std::env::var("HYDRA_UPDATE_RELEASES_FEED") {
+             Ok(url) if url.trim() == "off" => None,
+             Ok(url) if !url.trim().is_empty() => Some(url.trim().to_string()),
+-            _ => {
+-                let api = hydra_core::config::api_url();
+-                let api = api.trim().trim_end_matches('/');
+-                (!api.is_empty()).then(|| format!("{api}/neo/releases"))
+-            }
++            // mod: never replace this build with the official one
++            _ => None,
+         };
+         Ok(Config {
+             releases_feed,

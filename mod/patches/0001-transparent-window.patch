@@ -27,3 +27,29 @@ index 1156a7b..f77ad03 100644
              .map(theme::root_font)
              // the body font size and Noto Sans' natural line height:
              // window-level layers (modals) inherit these instead of GPUI's
+diff --git a/crates/hydra-gpui/src/titlebar.rs b/crates/hydra-gpui/src/titlebar.rs
+index 616de3f..8c3a65b 100644
+--- a/crates/hydra-gpui/src/titlebar.rs
++++ b/crates/hydra-gpui/src/titlebar.rs
+@@ -766,7 +766,10 @@ impl Render for TitleBar {
+             .flex()
+             .flex_row()
+             .items_center()
+-            .bg(hex(theme::DARK_BACKGROUND))
++            // transparent-window mod: no solid header on Linux
++            .when(!cfg!(target_os = "linux"), |d| {
++                d.bg(hex(theme::DARK_BACKGROUND))
++            })
+             .map(|d| apply::surface(d, slot::TITLE_BAR, 0.))
+             .map(drag_area)
+             // header.title-bar::before / ::after: the bar's first and last
+@@ -910,7 +913,8 @@ impl Render for TitleBar {
+             // border-bottom: 1px solid $border-color. macOS: under the content
+             // column only, and the sidebar's border-right runs up through the
+             // bar, so the sidebar reaches the window's top edge.
+-            .when(!apply::has_border(slot::TITLE_BAR), |bar| {
++            // transparent-window mod: no line under the header on Linux
++            .when(!cfg!(target_os = "linux") && !apply::has_border(slot::TITLE_BAR), |bar| {
+                 bar.child(
+                     div()
+                         .absolute()
