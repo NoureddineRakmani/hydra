@@ -25,4 +25,6 @@ update() (
 )
 update || echo "hydra-mod: could not check for updates" >&2
 [ -x "$APP" ] || { echo "hydra-mod: no build downloaded yet" >&2; exit 1; }
+# AppImageLauncher would ask to move the file
+export APPIMAGELAUNCHER_DISABLE=1
 exec "$APP" "$@"
