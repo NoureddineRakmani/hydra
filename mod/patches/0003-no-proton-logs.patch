@@ -1,0 +1,32 @@
+diff --git a/crates/hydra-launch/src/umu.rs b/crates/hydra-launch/src/umu.rs
+index cd37d1c..ecd1255 100644
+--- a/crates/hydra-launch/src/umu.rs
++++ b/crates/hydra-launch/src/umu.rs
+@@ -532,7 +532,8 @@ pub fn launch_executable_observed(
+     ensure_executable(&umu);
+ 
+     let mut env: BTreeMap<String, String> = BTreeMap::new();
+-    env.insert("PROTON_LOG".into(), "1".into());
++    // mod: no huge steam-*.log per game; launch options can still set PROTON_LOG=1
++    env.insert("PROTON_LOG".into(), "0".into());
+     if let Some(id) = &options.game_id {
+         env.insert("GAMEID".into(), format!("umu-{id}"));
+     }
+@@ -930,7 +931,7 @@ pub fn evaluate_prefix_preparation(
+     ))
+ }
+ 
+-/// `umu-run createprefix` for `prefix` (PROTON_LOG=1, WINEPREFIX,
++/// `umu-run createprefix` for `prefix` (PROTON_LOG=0, WINEPREFIX,
+ /// GAMEID=umu-<id>, PROTONPATH), run from the home folder with its output
+ /// in the game's umu log; `status_key`'s launcher window gets the setup
+ /// progress. Ok once the prefix is a valid Wine prefix.
+@@ -952,7 +953,7 @@ pub fn prepare_prefix(
+         None => (umu_text, vec!["createprefix".to_string()]),
+     };
+     let mut env: Vec<(String, String)> = vec![
+-        ("PROTON_LOG".into(), "1".into()),
++        ("PROTON_LOG".into(), "0".into()), // mod: see launch_executable_observed
+         ("WINEPREFIX".into(), prefix.to_string_lossy().into()),
+     ];
+     if let Some(id) = game_id {
