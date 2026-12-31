@@ -1,8 +1,8 @@
 diff --git a/crates/hydra-gpui/src/main.rs b/crates/hydra-gpui/src/main.rs
-index 68053a8..4e12193 100644
+index 53cb2bc..f68a230 100644
 --- a/crates/hydra-gpui/src/main.rs
 +++ b/crates/hydra-gpui/src/main.rs
-@@ -498,6 +498,8 @@ fn main() {
+@@ -503,6 +503,8 @@ fn main() {
                  .display_id(display.as_ref().map(|d| d.id()))
                  // the minimum window size
                  .window_min_size(Some(size(px(1024.), px(600.))))
@@ -12,10 +12,10 @@ index 68053a8..4e12193 100644
              // launching in Big Picture: the main window waits, unseen, for
              // Big Picture to close (--hidden opens neither; the
 diff --git a/crates/hydra-gpui/src/shell.rs b/crates/hydra-gpui/src/shell.rs
-index 1156a7b..f77ad03 100644
+index 7751c3d..6fed8cb 100644
 --- a/crates/hydra-gpui/src/shell.rs
 +++ b/crates/hydra-gpui/src/shell.rs
-@@ -1293,7 +1293,10 @@ impl Render for Shell {
+@@ -1375,7 +1375,10 @@ impl Render for Shell {
              .size_full()
              .flex()
              .flex_col()
@@ -28,10 +28,10 @@ index 1156a7b..f77ad03 100644
              // the body font size and Noto Sans' natural line height:
              // window-level layers (modals) inherit these instead of GPUI's
 diff --git a/crates/hydra-gpui/src/titlebar.rs b/crates/hydra-gpui/src/titlebar.rs
-index 616de3f..8c3a65b 100644
+index 3a09ce4..8cdb562 100644
 --- a/crates/hydra-gpui/src/titlebar.rs
 +++ b/crates/hydra-gpui/src/titlebar.rs
-@@ -766,7 +766,10 @@ impl Render for TitleBar {
+@@ -765,7 +765,10 @@ impl Render for TitleBar {
              .flex()
              .flex_row()
              .items_center()
@@ -43,7 +43,7 @@ index 616de3f..8c3a65b 100644
              .map(|d| apply::surface(d, slot::TITLE_BAR, 0.))
              .map(drag_area)
              // header.title-bar::before / ::after: the bar's first and last
-@@ -910,7 +913,8 @@ impl Render for TitleBar {
+@@ -909,7 +912,8 @@ impl Render for TitleBar {
              // border-bottom: 1px solid $border-color. macOS: under the content
              // column only, and the sidebar's border-right runs up through the
              // bar, so the sidebar reaches the window's top edge.

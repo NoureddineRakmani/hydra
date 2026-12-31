@@ -88,7 +88,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: "false"
       # The public servers the official app uses. The analytics settings are left
       # out, so this build sends no analytics. Hydra's own updater is turned off
-      # by mod/patches/0002-no-self-update.patch.
+      # by mod/hydra-wrapper.sh, which sets Hydra's official off switches.
       MAIN_VITE_API_URL: https://hydra-api-us-east-1.losbroxas.org
       MAIN_VITE_AUTH_URL: https://auth.hydra.losbroxas.org
       MAIN_VITE_CHECKOUT_URL: https://checkout.hydralauncher.gg
@@ -136,6 +136,11 @@ jobs:
               || { echo "::error::$(basename "$p") no longer fits Hydra $TAG."; exit 1; }
           done
           git diff --cached --stat
+          # mod/hydra-wrapper.sh turns the updater off with this switch. If Hydra ever drops it,
+          # stop here (and open the issue) rather than publish a build that replaces itself.
+          grep -q 'HYDRA_UPDATE_RELEASES_FEED' crates/hydra-update/src/lib.rs \
+            && grep -q 'url.trim() == "off"' crates/hydra-update/src/lib.rs \
+            || { echo "::error::Hydra $TAG no longer has the HYDRA_UPDATE_RELEASES_FEED=off switch."; exit 1; }
 
       - name: Install what Hydra needs to compile
         uses: ./.github/actions/linux-deps
@@ -164,10 +169,15 @@ jobs:
           offset=$(./official.AppImage --appimage-offset)
           head -c "$offset" official.AppImage > runtime
           unsquashfs -q -n -o "$offset" -d root official.AppImage
-          install -m 755 ../target/release/hydra root/usr/bin/hydra
-          strip root/usr/bin/hydra
-          patchelf --set-rpath '$ORIGIN/../lib' root/usr/bin/hydra
-          if LD_LIBRARY_PATH= ldd root/usr/bin/hydra | grep 'not found'; then
+          # The program goes in as hydra.bin. usr/bin/hydra, which AppRun points to, becomes
+          # mod/hydra-wrapper.sh: it switches Hydra's own updater off, then starts hydra.bin.
+          [ "$(readlink root/AppRun)" = usr/bin/hydra ] \
+            || { echo "::error::AppRun no longer points to usr/bin/hydra, the updater wrapper would be skipped."; exit 1; }
+          install -m 755 ../target/release/hydra root/usr/bin/hydra.bin
+          strip root/usr/bin/hydra.bin
+          patchelf --set-rpath '$ORIGIN/../lib' root/usr/bin/hydra.bin
+          install -m 755 ../.mine/mod/hydra-wrapper.sh root/usr/bin/hydra
+          if LD_LIBRARY_PATH= ldd root/usr/bin/hydra.bin | grep 'not found'; then
             echo "::error::The program needs libraries the AppImage doesn't have."; exit 1
           fi
           out="../dist/Hydra-Mod-${TAG#v}-${GITHUB_RUN_NUMBER}-x86_64.AppImage"
