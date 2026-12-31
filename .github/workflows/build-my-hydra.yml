@@ -171,8 +171,10 @@ jobs:
           unsquashfs -q -n -o "$offset" -d root official.AppImage
           # The program goes in as hydra.bin. usr/bin/hydra, which AppRun points to, becomes
           # mod/hydra-wrapper.sh: it switches Hydra's own updater off, then starts hydra.bin.
-          [ "$(readlink root/AppRun)" = usr/bin/hydra ] \
-            || { echo "::error::AppRun no longer points to usr/bin/hydra, the updater wrapper would be skipped."; exit 1; }
+          # AppRun is a link to usr/bin/hydra (up to 5.0.3) or a script that runs it (5.0.4+).
+          if [ -L root/AppRun ]; then [ "$(readlink root/AppRun)" = usr/bin/hydra ]
+          else grep -Eq '^exec .*usr/bin/hydra"? ' root/AppRun; fi \
+            || { echo "::error::AppRun no longer starts usr/bin/hydra, the updater wrapper would be skipped."; exit 1; }
           install -m 755 ../target/release/hydra root/usr/bin/hydra.bin
           strip root/usr/bin/hydra.bin
           patchelf --set-rpath '$ORIGIN/../lib' root/usr/bin/hydra.bin
