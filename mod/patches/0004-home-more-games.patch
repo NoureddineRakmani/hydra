@@ -1,0 +1,45 @@
+diff --git a/crates/hydra-gpui/src/pages/home.rs b/crates/hydra-gpui/src/pages/home.rs
+index 32076ac..f89bfb7 100644
+--- a/crates/hydra-gpui/src/pages/home.rs
++++ b/crates/hydra-gpui/src/pages/home.rs
+@@ -36,6 +36,13 @@ pub fn fetch_featured(api: &HydraApi, language: &str) -> Result<Value, ApiError>
+     )
+ }
+ 
++/// Mod: how many games a Home tab fetches (the main window). 24 fills whole
++/// rows at 2, 3, 4, 6, 8 and 12 columns; the server caps "achievements"
++/// (Games to beat) at 12.
++fn home_take(category: &str) -> usize {
++    if category == "achievements" { 12 } else { 24 }
++}
++
+ /// `GET /catalogue/{category}?take=&skip=0` (public), with the user's download
+ /// sources of each game. The main window takes 12, Big Picture's home rows 24
+ /// (12 for the hard platinums).
+@@ -223,7 +230,7 @@ impl HomePage {
+         self.clip = Some(Arc::new(clip));
+     }
+ 
+-    /// `/catalogue/{category}?take=12&skip=0`
++    /// `/catalogue/{category}?take=24&skip=0` (12 for achievements)
+     fn load_catalogue(
+         &mut self,
+         category: &'static str,
+@@ -240,7 +247,7 @@ impl HomePage {
+         let card_px = (f32::from(window.viewport_size().width) / 2.0 * app::scale()).ceil() as u32;
+         ui_thread::spawn(
+             "home-catalogue",
+-            move || match fetch_catalogue(&api, &db, category, 12) {
++            move || match fetch_catalogue(&api, &db, category, home_take(category)) {
+                 Ok(Value::Array(items)) => items,
+                 Ok(other) => {
+                     log::warn!(target: "renderer", "Expected an array from /catalogue/{category}, received {other}");
+@@ -650,7 +657,7 @@ impl HomePage {
+         };
+         let no_downloads = tr("game_card.no_downloads");
+         let items: Vec<gpui::AnyElement> = if self.loading {
+-            (0..12)
++            (0..home_take(self.category))
+                 .map(|_| {
+                     div()
+                         .shadow(vec![
