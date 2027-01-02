@@ -1,0 +1,584 @@
+diff --git a/crates/hydra-gpui/src/components/game_card.rs b/crates/hydra-gpui/src/components/game_card.rs
+index 49a8d3c..63dfa93 100644
+--- a/crates/hydra-gpui/src/components/game_card.rs
++++ b/crates/hydra-gpui/src/components/game_card.rs
+@@ -20,12 +20,53 @@ use crate::frost::Backdrop;
+ use crate::geom::{cover_fit, image_aspect, radii, scaled};
+ use crate::theme::{self, Tween, black, ease, hex};
+ 
++#[derive(Clone)]
+ pub struct CardStats {
+     pub downloads: SharedString,
+     pub players: SharedString,
+     pub rating: SharedString,
+ }
+ 
++impl CardStats {
++    /// mod: the stats formatting, shared with the catalogue.
++    pub fn from_json(stats: &serde_json::Value) -> Self {
++        let i18n = crate::app::i18n();
++        let number = |key: &str| {
++            stats
++                .get(key)
++                .and_then(serde_json::Value::as_f64)
++                .unwrap_or(0.0)
++        };
++        CardStats {
++            downloads: i18n.format_number(number("downloadCount").round()).into(),
++            players: i18n.format_number(number("playerCount").round()).into(),
++            rating: match stats
++                .get("averageScore")
++                .and_then(serde_json::Value::as_f64)
++            {
++                Some(score) if score != 0.0 => format!("{score:.1}").into(),
++                _ => "…".into(),
++            },
++        }
++    }
++}
++
++/// The first three download sources, then "+N available" (mod: shared
++/// with the catalogue).
++pub fn source_badges(all: &[SharedString]) -> (Vec<SharedString>, Option<SharedString>) {
++    let more = all.len().saturating_sub(3);
++    (
++        all.iter().take(3).cloned().collect(),
++        (more > 0).then(|| {
++            format!(
++                "+{more} {}",
++                crate::app::tr_count("game_card.available", more as f64, &[])
++            )
++            .into()
++        }),
++    )
++}
++
+ pub struct CatalogueCard {
+     pub shop: String,
+     pub object_id: String,
+@@ -38,6 +79,9 @@ pub struct CatalogueCard {
+     pub stats: Option<CardStats>,
+     pub stats_requested: bool,
+     pub hover: Tween,
++    /// mod: the ProtonDB tier shown on the cover (Linux), as in the
++    /// catalogue.
++    pub proton: Option<&'static str>,
+ }
+ 
+ impl CatalogueCard {
+@@ -57,48 +101,27 @@ impl CatalogueCard {
+                     .collect()
+             })
+             .unwrap_or_default();
+-        let more = sources.len().saturating_sub(3);
++        let sources: Vec<SharedString> = sources.into_iter().map(Into::into).collect();
++        let (sources, more_sources) = source_badges(&sources);
+         CatalogueCard {
+             shop: s("shop"),
+             object_id: s("objectId"),
+             title: s("title").into(),
+             cover_url: Some(s("libraryImageUrl")).filter(|u| !u.is_empty()),
+-            sources: sources.iter().take(3).map(|s| s.clone().into()).collect(),
+-            more_sources: (more > 0).then(|| {
+-                format!(
+-                    "+{more} {}",
+-                    crate::app::tr_count("game_card.available", more as f64, &[])
+-                )
+-                .into()
+-            }),
++            sources,
++            more_sources,
+             cover: None,
+             stats: None,
+             stats_requested: false,
+             hover: Tween::new(0.0, 200.0, ease),
++            proton: crate::pages::catalogue::items::proton_tier(game),
+         }
+     }
+ 
+     /// The game's stats (GET /games/:shop/:objectId/stats), formatted for the
+     /// card.
+     pub fn set_stats(&mut self, stats: &serde_json::Value) {
+-        let i18n = crate::app::i18n();
+-        let number = |key: &str| {
+-            stats
+-                .get(key)
+-                .and_then(serde_json::Value::as_f64)
+-                .unwrap_or(0.0)
+-        };
+-        self.stats = Some(CardStats {
+-            downloads: i18n.format_number(number("downloadCount").round()).into(),
+-            players: i18n.format_number(number("playerCount").round()).into(),
+-            rating: match stats
+-                .get("averageScore")
+-                .and_then(serde_json::Value::as_f64)
+-            {
+-                Some(score) if score != 0.0 => format!("{score:.1}").into(),
+-                _ => "…".into(),
+-            },
+-        });
++        self.stats = Some(CardStats::from_json(stats));
+     }
+ }
+ 
+@@ -410,6 +433,18 @@ pub fn game_card(
+                     ),
+             ),
+         )
++        // mod: the ProtonDB badge (Linux), top-left (the plus button the
++        // pages add goes top-right)
++        .children(
++            card.proton
++                .filter(|_| crate::pages::catalogue::data::show_proton())
++                .map(|tier| {
++                    crate::pages::catalogue::items::proton_chip(tier)
++                        .absolute()
++                        .top(px(8.))
++                        .left(px(8.))
++                }),
++        )
+         // a theme's .game-card::before / ::after
+         .map(|d| crate::custom_theme::apply::over(d, crate::custom_theme::slot::GAME_CARD, 4.))
+         // the 1px border over everything
+@@ -422,3 +457,44 @@ pub fn game_card(
+                 .border_color(theme::border()),
+         )
+ }
++
++/// mod: adds a game to the library (the catalogue's and Home's plus
++/// button); `done` runs on the page once it is added or has failed.
++pub fn add_to_library<V: 'static>(
++    shop: String,
++    object_id: String,
++    title: String,
++    platform: Option<String>,
++    cx: &mut gpui::Context<V>,
++    done: impl FnOnce(&mut V, &mut gpui::Context<V>) + Send + 'static,
++) {
++    let (db, api) = (crate::app::db(), crate::app::api());
++    let weak = cx.entity().downgrade();
++    crate::ui_thread::spawn(
++        "add-to-library",
++        move || {
++            hydra_core::library_actions::add_to_library(
++                &db,
++                &api,
++                &shop,
++                &object_id,
++                &title,
++                platform.as_deref(),
++            )
++        },
++        move |result, cx| {
++            if let Err(error) = result {
++                log::error!(target: "renderer", "addGameToLibrary: {error}");
++                crate::components::toast::error(
++                    crate::app::tr("game_details.failed_add_to_library"),
++                    cx,
++                );
++            }
++            let _ = weak.update(cx, |page, cx| {
++                done(page, cx);
++                cx.notify();
++            });
++            crate::shell::reload_library(cx);
++        },
++    );
++}
+diff --git a/crates/hydra-gpui/src/pages/catalogue/items.rs b/crates/hydra-gpui/src/pages/catalogue/items.rs
+index 1bcfcf6..634e14b 100644
+--- a/crates/hydra-gpui/src/pages/catalogue/items.rs
++++ b/crates/hydra-gpui/src/pages/catalogue/items.rs
+@@ -72,9 +72,14 @@ pub(super) fn load_cover(
+                 Some(crate::images::render_image(blurred)),
+             )
+         } else {
+-            let w = (200.0 * scale).ceil() as u32;
+-            let h = (103.0 * scale).ceil() as u32;
+-            let cover = img.resize_to_fill(w, h, FilterType::CatmullRom);
++            // mod: Home's card, whole image (the card crops it), at most
++            // 720px wide
++            let w = (720.0 * scale).ceil() as u32;
++            let cover = if img.width() > w {
++                img.resize(w, u32::MAX, FilterType::CatmullRom)
++            } else {
++                img
++            };
+             (crate::images::render_image(cover.to_rgba8()), None)
+         };
+         crate::ui_thread::invoke(move |cx| {
+@@ -108,7 +113,7 @@ fn localized_genres(page: &CataloguePage, genres: &[String]) -> Vec<String> {
+         .collect()
+ }
+ 
+-fn plus_button(
++pub(crate) fn plus_button(
+     id: (&'static str, usize),
+     added: bool,
+     adding: bool,
+@@ -210,6 +215,15 @@ pub fn proton_tier(game: &serde_json::Value) -> Option<&'static str> {
+ /// the cover's bottom-right corner; it lets the pointer through (no `title`
+ /// shows).
+ fn proton_badge(tier: &'static str) -> AnyElement {
++    proton_chip(tier)
++        .absolute()
++        .right(px(8.))
++        .bottom(px(8.))
++        .into_any_element()
++}
++
++/// mod: the ProtonDB badge itself, unplaced (Home's card puts it top-left).
++pub(crate) fn proton_chip(tier: &'static str) -> gpui::Div {
+     let (bg, light_text) = match tier {
+         "gold" => (theme::rgba8(207, 181, 59, 1.0), false),
+         "silver" => (theme::rgba8(166, 166, 166, 1.0), false),
+@@ -218,9 +232,6 @@ fn proton_badge(tier: &'static str) -> AnyElement {
+         _ => (theme::rgba8(180, 199, 220, 1.0), false),
+     };
+     div()
+-        .absolute()
+-        .right(px(8.))
+-        .bottom(px(8.))
+         .flex()
+         .items_center()
+         .gap(px(4.))
+@@ -249,9 +260,78 @@ fn proton_badge(tier: &'static str) -> AnyElement {
+                 .opacity(0.95),
+         )
+         .child(tr(&format!("game_details.protondb_tier_{tier}")))
++}
++
++/// mod: a modern result as Home's game card (the shared component), with
++/// the catalogue's plus button and keyboard link.
++fn modern_card(
++    page: &CataloguePage,
++    index: usize,
++    now: Instant,
++    library: &std::collections::HashSet<String>,
++    no_downloads: SharedString,
++    cx: &mut Context<CataloguePage>,
++) -> AnyElement {
++    let item = &page.results[index];
++    let t = item.hover.value(now);
++    let key = format!("{}:{}", item.shop, item.object_id);
++    let added = library.contains(&key);
++    let adding = page.adding.contains(&key);
++    let (sources, more_sources) = crate::components::game_card::source_badges(&item.sources);
++    let card = crate::components::game_card::CatalogueCard {
++        shop: item.shop.clone(),
++        object_id: item.object_id.clone(),
++        title: item.title.clone(),
++        cover_url: item.cover_url.clone(),
++        sources,
++        more_sources,
++        cover: item.cover.clone(),
++        stats: item.stats.clone(),
++        stats_requested: item.stats_requested,
++        hover: item.hover,
++        proton: item.proton,
++    };
++    let route = GameRoute {
++        shop: item.shop.clone(),
++        object_id: item.object_id.clone(),
++        title: item.title.to_string(),
++    };
++    crate::components::game_card::game_card(("catalogue-card", index), &card, now, no_downloads)
++        .map(focus::keyboard_link_plain)
++        .on_hover(
++            cx.listener(move |page: &mut CataloguePage, hovered: &bool, _, cx| {
++                if let Some(item) = page.results.get_mut(index) {
++                    item.hover
++                        .set(if *hovered { 1.0 } else { 0.0 }, Instant::now());
++                    crate::game::prefetch::hovered(&item.shop, &item.object_id, *hovered);
++                }
++                if *hovered {
++                    page.load_stats(index, cx);
++                }
++                cx.notify();
++            }),
++        )
++        .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::game(route.clone()))))
++        .child(
++            plus_button(("catalogue-plus", index), added, adding, t, false).on_click(cx.listener(
++                move |page: &mut CataloguePage, _, _, cx| {
++                    cx.stop_propagation();
++                    page.add_to_library(index, cx);
++                },
++            )),
++        )
++        // a theme's .game-card animation (entrances)
++        .map(|d| {
++            crate::custom_theme::apply::animate(
++                d,
++                crate::custom_theme::slot::GAME_CARD,
++                ("theme-anim-catalogue-card", index),
++            )
++        })
+         .into_any_element()
+ }
+ 
++#[allow(dead_code)] // mod: replaced by modern_card
+ fn modern_item(
+     page: &CataloguePage,
+     index: usize,
+@@ -776,22 +856,23 @@ pub(super) fn results(
+             cells.push(if classics {
+                 skeleton(None, 220., 8., page.started, hex(0x444444)).into_any_element()
+             } else {
++                // mod: Home's card skeleton
+                 div()
+-                    .rounded(px(4.))
+-                    .border_1()
+-                    .border_color(white(0.15))
+-                    .overflow_hidden()
+-                    .child(skeleton(None, 103., 4., page.started, hex(0x444444)))
++                    .shadow(vec![
++                        BoxShadow::new(px(0.), px(0.), black(1.0)).blur_radius(px(15.)),
++                    ])
++                    .child(skeleton(None, 180., 4., page.started, hex(0x444444)))
+                     .into_any_element()
+             });
+         }
+     } else if !page.search_failed {
+         let library = app::library_keys();
++        let no_downloads = tr("game_card.no_downloads");
+         for index in 0..page.results.len() {
+             cells.push(if classics {
+                 classics_item(page, index, now, &library, cx)
+             } else {
+-                modern_item(page, index, now, &library, cx)
++                modern_card(page, index, now, &library, no_downloads.clone(), cx)
+             });
+         }
+     }
+@@ -844,7 +925,8 @@ pub(super) fn results(
+         // (`grid-template-columns: repeat(4, 24%)`): its rows of items
+         let (themed, row_gap, column_gap) =
+             crate::custom_theme::apply::grid(crate::custom_theme::slot::CATALOGUE_GAMES);
+-        let column_gap = column_gap.unwrap_or(0.);
++        // mod: Home's gaps unless the theme sets them
++        let column_gap = column_gap.unwrap_or(16.);
+         // its own box: the results' width (beside the filter rail, inside
+         // the page's padding) less its padding; the page's before the
+         // first layout
+@@ -856,8 +938,14 @@ pub(super) fn results(
+         } else {
+             width
+         };
+-        let cells: Vec<AnyElement> = match themed.map(|c| c.count(grid_w, column_gap)) {
+-            Some(columns) if columns > 1 => {
++        // mod: without a theme grid, columns of at least 340px (cards, not
++        // rows)
++        let columns = themed
++            .map(|c| c.count(grid_w, column_gap))
++            .unwrap_or_else(|| ((grid_w + column_gap) / (340. + column_gap)).floor() as usize)
++            .max(1);
++        let cells: Vec<AnyElement> = match Some(columns) {
++            Some(columns) => {
+                 let mut rows = Vec::new();
+                 let mut cells = cells.into_iter().peekable();
+                 while cells.peek().is_some() {
+@@ -879,7 +967,7 @@ pub(super) fn results(
+         div()
+             .flex()
+             .flex_col()
+-            .gap(px(row_gap.unwrap_or(8.)))
++            .gap(px(row_gap.unwrap_or(16.))) // mod: Home's row gap
+             .map(games)
+             .children(error)
+             .children(cells)
+diff --git a/crates/hydra-gpui/src/pages/catalogue/mod.rs b/crates/hydra-gpui/src/pages/catalogue/mod.rs
+index 6c3b2e9..cfcc657 100644
+--- a/crates/hydra-gpui/src/pages/catalogue/mod.rs
++++ b/crates/hydra-gpui/src/pages/catalogue/mod.rs
+@@ -7,7 +7,7 @@
+ //! page alive between visits.
+ 
+ pub(crate) mod data;
+-mod items;
++pub(crate) mod items;
+ mod onboarding;
+ mod rail;
+ 
+@@ -56,6 +56,9 @@ pub struct Item {
+     /// classics: `blur(14px) saturate(1.1)` of the art, opacity baked in.
+     pub backdrop: Option<Arc<RenderImage>>,
+     pub hover: Tween,
++    /// mod: the Home card's stats, fetched on its first hover.
++    pub stats: Option<crate::components::game_card::CardStats>,
++    pub stats_requested: bool,
+ }
+ 
+ /// A filter section's own state.
+@@ -558,6 +561,8 @@ impl CataloguePage {
+                     cover: None,
+                     backdrop: None,
+                     hover: Tween::new(0.0, 200.0, theme::ease),
++                    stats: None,
++                    stats_requested: false,
+                 }
+             })
+             .collect();
+@@ -594,39 +599,49 @@ impl CataloguePage {
+             return;
+         }
+         self.adding.insert(key.clone());
+-        let (shop, object_id, title, platform) = (
++        // mod: shared with Home's cards
++        crate::components::game_card::add_to_library(
+             item.shop.clone(),
+             item.object_id.clone(),
+             item.title.to_string(),
+             item.platform.clone(),
++            cx,
++            move |page: &mut Self, _| {
++                page.adding.remove(&key);
++            },
+         );
+-        let (db, api) = (app::db(), app::api());
++        cx.notify();
++    }
++
++    /// mod: a card's hover loads its game's stats, once (as on Home).
++    pub(crate) fn load_stats(&mut self, index: usize, cx: &mut Context<Self>) {
++        let Some(item) = self.results.get_mut(index) else {
++            return;
++        };
++        if item.stats_requested || item.shop == "custom" {
++            return;
++        }
++        item.stats_requested = true;
++        let (shop, object_id) = (item.shop.clone(), item.object_id.clone());
++        let (api, db) = (app::api(), app::db());
++        let request = self.request;
+         let weak = cx.entity().downgrade();
+         ui_thread::spawn(
+-            "add-to-library",
+-            move || {
+-                hydra_core::library_actions::add_to_library(
+-                    &db,
+-                    &api,
+-                    &shop,
+-                    &object_id,
+-                    &title,
+-                    platform.as_deref(),
+-                )
+-            },
+-            move |result, cx| {
+-                if let Err(error) = result {
+-                    log::error!(target: "renderer", "addGameToLibrary: {error}");
+-                    crate::components::toast::error(tr("game_details.failed_add_to_library"), cx);
+-                }
++            "game-stats",
++            move || crate::pages::home_data::game_stats(&db, &api, &shop, &object_id),
++            move |stats, cx| {
++                let Some(stats) = stats else { return };
+                 let _ = weak.update(cx, |page, cx| {
+-                    page.adding.remove(&key);
+-                    cx.notify();
++                    if page.request == request
++                        && let Some(item) = page.results.get_mut(index)
++                    {
++                        item.stats =
++                            Some(crate::components::game_card::CardStats::from_json(&stats));
++                        cx.notify();
++                    }
+                 });
+-                shell::reload_library(cx);
+             },
+         );
+-        cx.notify();
+     }
+ 
+     fn sort_options() -> Vec<SelectOption> {
+diff --git a/crates/hydra-gpui/src/pages/home.rs b/crates/hydra-gpui/src/pages/home.rs
+index f89bfb7..bcb1647 100644
+--- a/crates/hydra-gpui/src/pages/home.rs
++++ b/crates/hydra-gpui/src/pages/home.rs
+@@ -145,6 +145,8 @@ pub struct HomePage {
+     started: Instant,
+     /// Images to drop from the GPU atlas (replaced, or the page closed).
+     retired: Vec<Arc<RenderImage>>,
++    /// mod: the "shop:objectId" of games being added (the plus button).
++    adding: std::collections::HashSet<String>,
+ }
+ 
+ impl EventEmitter<NavEvent> for HomePage {}
+@@ -165,6 +167,7 @@ impl HomePage {
+             random_ready: RANDOM.with(|r| !r.borrow().0.is_empty()),
+             started: Instant::now(),
+             retired: Vec::new(),
++            adding: std::collections::HashSet::new(),
+         };
+         page.load_banner(window, cx);
+         page.load_catalogue("hot", window, cx);
+@@ -326,6 +329,30 @@ impl HomePage {
+         );
+     }
+ 
++    /// mod: adds a card's game to the library (its plus button, as in the
++    /// catalogue).
++    fn add_to_library(&mut self, index: usize, cx: &mut Context<Self>) {
++        let Some(card) = self.cards.get(index) else {
++            return;
++        };
++        let key = format!("{}:{}", card.shop, card.object_id);
++        if self.adding.contains(&key) || app::library_keys().contains(&key) {
++            return;
++        }
++        self.adding.insert(key.clone());
++        crate::components::game_card::add_to_library(
++            card.shop.clone(),
++            card.object_id.clone(),
++            card.title.to_string(),
++            None,
++            cx,
++            move |page: &mut Self, _| {
++                page.adding.remove(&key);
++            },
++        );
++        cx.notify();
++    }
++
+     fn load_random(cx: &mut Context<Self>) {
+         let weak = cx.entity().downgrade();
+         ui_thread::spawn("steam250", home_data::steam250_list, move |list, cx| {
+@@ -668,10 +695,15 @@ impl HomePage {
+                 })
+                 .collect()
+         } else {
++            let library = app::library_keys();
+             self.cards
+                 .iter()
+                 .enumerate()
+                 .map(|(i, card)| {
++                    let key = format!("{}:{}", card.shop, card.object_id);
++                    let added = library.contains(&key);
++                    let adding = self.adding.contains(&key);
++                    let hover_t = card.hover.value(now);
+                     let route = GameRoute {
+                         shop: card.shop.clone(),
+                         object_id: card.object_id.clone(),
+@@ -698,6 +730,22 @@ impl HomePage {
+                         .on_click(cx.listener(move |_, _, _, cx| {
+                             cx.emit(NavEvent::game(route.clone()));
+                         }))
++                        // mod: the catalogue's plus button
++                        .child(
++                            crate::pages::catalogue::items::plus_button(
++                                ("home-plus", i),
++                                added,
++                                adding,
++                                hover_t,
++                                false,
++                            )
++                            .on_click(cx.listener(
++                                move |page: &mut HomePage, _, _, cx| {
++                                    cx.stop_propagation();
++                                    page.add_to_library(i, cx);
++                                },
++                            )),
++                        )
+                         // a theme's .game-card animation (entrances)
+                         .map(|d| {
+                             crate::custom_theme::apply::animate(
