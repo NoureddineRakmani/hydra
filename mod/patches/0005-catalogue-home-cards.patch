@@ -1,8 +1,13 @@
 diff --git a/crates/hydra-gpui/src/components/game_card.rs b/crates/hydra-gpui/src/components/game_card.rs
-index 49a8d3c..63dfa93 100644
+index 49a8d3c..3fe7c2f 100644
 --- a/crates/hydra-gpui/src/components/game_card.rs
 +++ b/crates/hydra-gpui/src/components/game_card.rs
-@@ -20,12 +20,53 @@ use crate::frost::Backdrop;
+@@ -15,15 +15,59 @@ use gpui::{
+ use gpui::prelude::FluentBuilder;
+ 
+ use crate::assets::icon;
+-use crate::components::badge::frosted_badge;
+ use crate::frost::Backdrop;
  use crate::geom::{cover_fit, image_aspect, radii, scaled};
  use crate::theme::{self, Tween, black, ease, hex};
  
@@ -11,8 +16,10 @@ index 49a8d3c..63dfa93 100644
      pub downloads: SharedString,
      pub players: SharedString,
      pub rating: SharedString,
- }
- 
++    /// mod: how many reviews the rating averages (none without reviews).
++    pub reviews: Option<SharedString>,
++}
++
 +impl CardStats {
 +    /// mod: the stats formatting, shared with the catalogue.
 +    pub fn from_json(stats: &serde_json::Value) -> Self {
@@ -33,6 +40,8 @@ index 49a8d3c..63dfa93 100644
 +                Some(score) if score != 0.0 => format!("{score:.1}").into(),
 +                _ => "…".into(),
 +            },
++            reviews: (number("reviewCount") >= 1.0)
++                .then(|| format!("({})", i18n.format_number(number("reviewCount").round())).into()),
 +        }
 +    }
 +}
@@ -51,12 +60,10 @@ index 49a8d3c..63dfa93 100644
 +            .into()
 +        }),
 +    )
-+}
-+
+ }
+ 
  pub struct CatalogueCard {
-     pub shop: String,
-     pub object_id: String,
-@@ -38,6 +79,9 @@ pub struct CatalogueCard {
+@@ -38,6 +82,9 @@ pub struct CatalogueCard {
      pub stats: Option<CardStats>,
      pub stats_requested: bool,
      pub hover: Tween,
@@ -66,7 +73,7 @@ index 49a8d3c..63dfa93 100644
  }
  
  impl CatalogueCard {
-@@ -57,48 +101,27 @@ impl CatalogueCard {
+@@ -57,48 +104,27 @@ impl CatalogueCard {
                      .collect()
              })
              .unwrap_or_default();
@@ -121,7 +128,118 @@ index 49a8d3c..63dfa93 100644
      }
  }
  
-@@ -410,6 +433,18 @@ pub fn game_card(
+@@ -161,57 +187,20 @@ pub fn game_card(
+         _ => None,
+     };
+     let dots: SharedString = "…".into();
+-    let (downloads, players, rating) = match &card.stats {
+-        Some(s) => (s.downloads.clone(), s.players.clone(), s.rating.clone()),
+-        None => (dots.clone(), dots.clone(), dots),
++    let (downloads, players, rating, reviews) = match &card.stats {
++        Some(s) => (
++            s.downloads.clone(),
++            s.players.clone(),
++            s.rating.clone(),
++            s.reviews.clone(),
++        ),
++        None => (dots.clone(), dots.clone(), dots, None),
+     };
+     // the badges' backdrop: the cover under the gradient, blurred once
+     // (frost.rs) rather than by a backdrop_blur per badge per frame
+     let backdrop = Backdrop::new(cover.clone(), Some((0.7, 0.5, 1.0)));
+-    let themed_badges = crate::custom_theme::with_style(
+-        crate::custom_theme::slot::GAME_CARD_BADGE,
+-        hydra_theme::State::Normal,
+-        |_| (),
+-    )
+-    .is_some();
+-    let sources = if card.sources.is_empty() {
+-        div()
+-            .text_size(px(theme::BUTTON_SIZE))
+-            .font_weight(FontWeight::BOLD)
+-            .text_color(hex(theme::BODY))
+-            .child(no_downloads)
+-            .into_any_element()
+-    } else {
+-        div()
+-            .flex()
+-            .flex_wrap()
+-            .gap(px(8.))
+-            // a theme's .game-card__download-options .badge draws the
+-            // themed chip; natively, the frosted one over the still cover
+-            .children(card.sources.iter().map(|s| {
+-                if themed_badges {
+-                    crate::components::badge::badge_in(
+-                        crate::custom_theme::slot::GAME_CARD_BADGE,
+-                        s.clone(),
+-                    )
+-                    .into_any_element()
+-                } else {
+-                    frosted_badge(s.clone(), backdrop.clone()).into_any_element()
+-                }
+-            }))
+-            .children(card.more_sources.clone().map(|m| {
+-                if themed_badges {
+-                    crate::components::badge::badge_in(
+-                        crate::custom_theme::slot::GAME_CARD_BADGE,
+-                        m,
+-                    )
+-                    .into_any_element()
+-                } else {
+-                    frosted_badge(m, backdrop.clone()).into_any_element()
+-                }
+-            }))
+-            .into_any_element()
+-    };
++    // mod: no download sources on the card (the stats take their place)
++    let _ = (no_downloads, &card.sources, &card.more_sources);
+     let painted = backdrop.clone();
+     // div.game-card__backdrop's background (over the cover, its z-index -1
+     // img): the native gradient, or the theme's in its place
+@@ -294,9 +283,8 @@ pub fn game_card(
+                     .absolute()
+                     .left_0()
+                     .right_0()
+-                    // the stats row slides in from under the edge, unless
+-                    // the theme floats it (then the content stays put)
+-                    .bottom(px(if float { 0. } else { -24.0 * (1.0 - t) }))
++                    // mod: the stats row always shows (no slide in)
++                    .bottom(px(0.))
+                     .px(px(16.))
+                     .py(px(8.))
+                     .flex()
+@@ -355,17 +343,6 @@ pub fn game_card(
+                                     .child(card.title.clone()),
+                             ),
+                     )
+-                    // ul.game-card__download-options
+-                    .child(
+-                        div()
+-                            .map(|d| {
+-                                crate::custom_theme::apply::base(
+-                                    d,
+-                                    crate::custom_theme::slot::GAME_CARD_SOURCES,
+-                                )
+-                            })
+-                            .child(sources),
+-                    )
+                     .child(
+                         div()
+                             .flex()
+@@ -405,11 +382,30 @@ pub fn game_card(
+                                             .font_weight(FontWeight::MEDIUM)
+                                             .text_color(hex(theme::MUTED))
+                                             .child(rating),
+-                                    ),
++                                    )
++                                    // mod: the review count after the rating
++                                    .children(reviews.map(|r| {
++                                        div()
++                                            .text_size(px(theme::SMALL_SIZE))
++                                            .text_color(hex(theme::BODY))
++                                            .child(r)
++                                    })),
+                             ),
                      ),
              ),
          )
@@ -140,7 +258,7 @@ index 49a8d3c..63dfa93 100644
          // a theme's .game-card::before / ::after
          .map(|d| crate::custom_theme::apply::over(d, crate::custom_theme::slot::GAME_CARD, 4.))
          // the 1px border over everything
-@@ -422,3 +457,44 @@ pub fn game_card(
+@@ -422,3 +418,60 @@ pub fn game_card(
                  .border_color(theme::border()),
          )
  }
@@ -185,8 +303,24 @@ index 49a8d3c..63dfa93 100644
 +        },
 +    );
 +}
++
++/// mod: runs `f` once the card it sits in is painted inside the page's
++/// viewport (the stats load for the cards on screen). The caller adds it
++/// only while the card's stats are not requested yet.
++pub fn on_screen(f: impl FnOnce(&mut gpui::App) + 'static) -> impl IntoElement {
++    canvas(
++        |_, _, _| (),
++        move |bounds, _, window, cx| {
++            if window.content_mask().bounds.intersects(&bounds) {
++                cx.defer(f);
++            }
++        },
++    )
++    .absolute()
++    .inset_0()
++}
 diff --git a/crates/hydra-gpui/src/pages/catalogue/data.rs b/crates/hydra-gpui/src/pages/catalogue/data.rs
-index bfe5456..e73be3d 100644
+index bfe5456..788c35c 100644
 --- a/crates/hydra-gpui/src/pages/catalogue/data.rs
 +++ b/crates/hydra-gpui/src/pages/catalogue/data.rs
 @@ -11,7 +11,8 @@ use hydra_core::download_sources;
@@ -194,13 +328,13 @@ index bfe5456..e73be3d 100644
  use serde_json::{Map, Value, json};
  
 -pub const PAGE_SIZE: usize = 30;
-+// mod: 60 fills whole rows at 2, 3, 4, 5, 6, 10 and 12 columns
-+pub const PAGE_SIZE: usize = 60;
++// mod: 28 a page
++pub const PAGE_SIZE: usize = 28;
  pub const MIN_RELEASE_YEAR: i32 = 1970;
  /// The developer and publisher lists are kept for a day.
  const NAMES_CACHE_MS: i64 = 24 * 60 * 60 * 1000;
 diff --git a/crates/hydra-gpui/src/pages/catalogue/items.rs b/crates/hydra-gpui/src/pages/catalogue/items.rs
-index 1bcfcf6..634e14b 100644
+index 1bcfcf6..785991a 100644
 --- a/crates/hydra-gpui/src/pages/catalogue/items.rs
 +++ b/crates/hydra-gpui/src/pages/catalogue/items.rs
 @@ -72,9 +72,14 @@ pub(super) fn load_cover(
@@ -256,7 +390,7 @@ index 1bcfcf6..634e14b 100644
          .flex()
          .items_center()
          .gap(px(4.))
-@@ -249,9 +260,78 @@ fn proton_badge(tier: &'static str) -> AnyElement {
+@@ -249,9 +260,85 @@ fn proton_badge(tier: &'static str) -> AnyElement {
                  .opacity(0.95),
          )
          .child(tr(&format!("game_details.protondb_tier_{tier}")))
@@ -312,6 +446,13 @@ index 1bcfcf6..634e14b 100644
 +            }),
 +        )
 +        .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::game(route.clone()))))
++        // mod: the stats load once the card is on screen
++        .when(!item.stats_requested, |d| {
++            let weak = cx.entity().downgrade();
++            d.child(crate::components::game_card::on_screen(move |cx| {
++                let _ = weak.update(cx, |page, cx| page.load_stats(index, cx));
++            }))
++        })
 +        .child(
 +            plus_button(("catalogue-plus", index), added, adding, t, false).on_click(cx.listener(
 +                move |page: &mut CataloguePage, _, _, cx| {
@@ -335,7 +476,7 @@ index 1bcfcf6..634e14b 100644
  fn modern_item(
      page: &CataloguePage,
      index: usize,
-@@ -776,22 +856,23 @@ pub(super) fn results(
+@@ -776,22 +863,23 @@ pub(super) fn results(
              cells.push(if classics {
                  skeleton(None, 220., 8., page.started, hex(0x444444)).into_any_element()
              } else {
@@ -365,7 +506,7 @@ index 1bcfcf6..634e14b 100644
              });
          }
      }
-@@ -844,7 +925,8 @@ pub(super) fn results(
+@@ -844,7 +932,8 @@ pub(super) fn results(
          // (`grid-template-columns: repeat(4, 24%)`): its rows of items
          let (themed, row_gap, column_gap) =
              crate::custom_theme::apply::grid(crate::custom_theme::slot::CATALOGUE_GAMES);
@@ -375,7 +516,7 @@ index 1bcfcf6..634e14b 100644
          // its own box: the results' width (beside the filter rail, inside
          // the page's padding) less its padding; the page's before the
          // first layout
-@@ -856,8 +938,14 @@ pub(super) fn results(
+@@ -856,8 +945,14 @@ pub(super) fn results(
          } else {
              width
          };
@@ -392,7 +533,7 @@ index 1bcfcf6..634e14b 100644
                  let mut rows = Vec::new();
                  let mut cells = cells.into_iter().peekable();
                  while cells.peek().is_some() {
-@@ -879,7 +967,7 @@ pub(super) fn results(
+@@ -879,7 +974,7 @@ pub(super) fn results(
          div()
              .flex()
              .flex_col()
@@ -506,7 +647,7 @@ index 6c3b2e9..cfcc657 100644
  
      fn sort_options() -> Vec<SelectOption> {
 diff --git a/crates/hydra-gpui/src/pages/home.rs b/crates/hydra-gpui/src/pages/home.rs
-index f89bfb7..bcb1647 100644
+index f89bfb7..185b96e 100644
 --- a/crates/hydra-gpui/src/pages/home.rs
 +++ b/crates/hydra-gpui/src/pages/home.rs
 @@ -145,6 +145,8 @@ pub struct HomePage {
@@ -573,10 +714,17 @@ index f89bfb7..bcb1647 100644
                      let route = GameRoute {
                          shop: card.shop.clone(),
                          object_id: card.object_id.clone(),
-@@ -698,6 +730,22 @@ impl HomePage {
+@@ -698,6 +730,29 @@ impl HomePage {
                          .on_click(cx.listener(move |_, _, _, cx| {
                              cx.emit(NavEvent::game(route.clone()));
                          }))
++                        // mod: the stats load once the card is on screen
++                        .when(!card.stats_requested, |d| {
++                            let weak = cx.entity().downgrade();
++                            d.child(crate::components::game_card::on_screen(move |cx| {
++                                let _ = weak.update(cx, |page, cx| page.load_stats(i, cx));
++                            }))
++                        })
 +                        // mod: the catalogue's plus button
 +                        .child(
 +                            crate::pages::catalogue::items::plus_button(
