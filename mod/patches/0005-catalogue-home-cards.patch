@@ -185,6 +185,20 @@ index 49a8d3c..63dfa93 100644
 +        },
 +    );
 +}
+diff --git a/crates/hydra-gpui/src/pages/catalogue/data.rs b/crates/hydra-gpui/src/pages/catalogue/data.rs
+index bfe5456..e73be3d 100644
+--- a/crates/hydra-gpui/src/pages/catalogue/data.rs
++++ b/crates/hydra-gpui/src/pages/catalogue/data.rs
+@@ -11,7 +11,8 @@ use hydra_core::download_sources;
+ use hydra_db::{Db, keys};
+ use serde_json::{Map, Value, json};
+ 
+-pub const PAGE_SIZE: usize = 30;
++// mod: 60 fills whole rows at 2, 3, 4, 5, 6, 10 and 12 columns
++pub const PAGE_SIZE: usize = 60;
+ pub const MIN_RELEASE_YEAR: i32 = 1970;
+ /// The developer and publisher lists are kept for a day.
+ const NAMES_CACHE_MS: i64 = 24 * 60 * 60 * 1000;
 diff --git a/crates/hydra-gpui/src/pages/catalogue/items.rs b/crates/hydra-gpui/src/pages/catalogue/items.rs
 index 1bcfcf6..634e14b 100644
 --- a/crates/hydra-gpui/src/pages/catalogue/items.rs
