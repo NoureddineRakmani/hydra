@@ -334,7 +334,7 @@ index bfe5456..788c35c 100644
  /// The developer and publisher lists are kept for a day.
  const NAMES_CACHE_MS: i64 = 24 * 60 * 60 * 1000;
 diff --git a/crates/hydra-gpui/src/pages/catalogue/items.rs b/crates/hydra-gpui/src/pages/catalogue/items.rs
-index 1bcfcf6..785991a 100644
+index 1bcfcf6..0ca72d5 100644
 --- a/crates/hydra-gpui/src/pages/catalogue/items.rs
 +++ b/crates/hydra-gpui/src/pages/catalogue/items.rs
 @@ -72,9 +72,14 @@ pub(super) fn load_cover(
@@ -506,7 +506,18 @@ index 1bcfcf6..785991a 100644
              });
          }
      }
-@@ -844,7 +932,8 @@ pub(super) fn results(
+@@ -835,16 +923,18 @@ pub(super) fn results(
+             .flex_col()
+             .gap(px(16.))
+             .map(games)
++            // mod: the page buttons above the games, centered
++            .child(pagination)
+             .children(error)
+             .children(rows)
+-            .child(pagination)
+             .into_any_element()
+     } else {
+         // a theme's div.catalogue__games-container grid
          // (`grid-template-columns: repeat(4, 24%)`): its rows of items
          let (themed, row_gap, column_gap) =
              crate::custom_theme::apply::grid(crate::custom_theme::slot::CATALOGUE_GAMES);
@@ -516,7 +527,7 @@ index 1bcfcf6..785991a 100644
          // its own box: the results' width (beside the filter rail, inside
          // the page's padding) less its padding; the page's before the
          // first layout
-@@ -856,8 +945,14 @@ pub(super) fn results(
+@@ -856,8 +946,14 @@ pub(super) fn results(
          } else {
              width
          };
@@ -533,15 +544,31 @@ index 1bcfcf6..785991a 100644
                  let mut rows = Vec::new();
                  let mut cells = cells.into_iter().peekable();
                  while cells.peek().is_some() {
-@@ -879,7 +974,7 @@ pub(super) fn results(
+@@ -879,11 +975,12 @@ pub(super) fn results(
          div()
              .flex()
              .flex_col()
 -            .gap(px(row_gap.unwrap_or(8.)))
 +            .gap(px(row_gap.unwrap_or(16.))) // mod: Home's row gap
              .map(games)
++            // mod: the page buttons above the games, centered
++            .child(pagination)
              .children(error)
              .children(cells)
+-            .child(pagination)
+             .into_any_element()
+     }
+ }
+@@ -891,7 +988,8 @@ pub(super) fn results(
+ fn pagination(page: &mut CataloguePage, cx: &mut Context<CataloguePage>) -> AnyElement {
+     let total = page.count.div_ceil(data::PAGE_SIZE as u64) as usize;
+     let current = page.page;
+-    let container = div().flex().justify_end().items_center().mt(px(16.));
++    // mod: centered, above the games (the column's gap spaces it)
++    let container = div().flex().justify_center().items_center();
+     if total <= 1 {
+         return container.into_any_element();
+     }
 diff --git a/crates/hydra-gpui/src/pages/catalogue/mod.rs b/crates/hydra-gpui/src/pages/catalogue/mod.rs
 index 6c3b2e9..cfcc657 100644
 --- a/crates/hydra-gpui/src/pages/catalogue/mod.rs
