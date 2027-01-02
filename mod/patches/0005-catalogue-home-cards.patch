@@ -352,7 +352,7 @@ index bfe5456..788c35c 100644
  /// The developer and publisher lists are kept for a day.
  const NAMES_CACHE_MS: i64 = 24 * 60 * 60 * 1000;
 diff --git a/crates/hydra-gpui/src/pages/catalogue/items.rs b/crates/hydra-gpui/src/pages/catalogue/items.rs
-index 1bcfcf6..0ca72d5 100644
+index 1bcfcf6..79d1628 100644
 --- a/crates/hydra-gpui/src/pages/catalogue/items.rs
 +++ b/crates/hydra-gpui/src/pages/catalogue/items.rs
 @@ -72,9 +72,14 @@ pub(super) fn load_cover(
@@ -494,7 +494,7 @@ index 1bcfcf6..0ca72d5 100644
  fn modern_item(
      page: &CataloguePage,
      index: usize,
-@@ -776,22 +863,23 @@ pub(super) fn results(
+@@ -776,26 +863,26 @@ pub(super) fn results(
              cells.push(if classics {
                  skeleton(None, 220., 8., page.started, hex(0x444444)).into_any_element()
              } else {
@@ -524,12 +524,12 @@ index 1bcfcf6..0ca72d5 100644
              });
          }
      }
-@@ -835,16 +923,18 @@ pub(super) fn results(
-             .flex_col()
-             .gap(px(16.))
+-    let pagination = pagination(page, cx);
+     // div.catalogue__games-container(--classics)
+     let games = |d: gpui::Div| {
+         let d = crate::custom_theme::apply::surface(
+@@ -837,14 +924,14 @@ pub(super) fn results(
              .map(games)
-+            // mod: the page buttons above the games, centered
-+            .child(pagination)
              .children(error)
              .children(rows)
 -            .child(pagination)
@@ -545,7 +545,7 @@ index 1bcfcf6..0ca72d5 100644
          // its own box: the results' width (beside the filter rail, inside
          // the page's padding) less its padding; the page's before the
          // first layout
-@@ -856,8 +946,14 @@ pub(super) fn results(
+@@ -856,8 +943,14 @@ pub(super) fn results(
          } else {
              width
          };
@@ -562,33 +562,34 @@ index 1bcfcf6..0ca72d5 100644
                  let mut rows = Vec::new();
                  let mut cells = cells.into_iter().peekable();
                  while cells.peek().is_some() {
-@@ -879,11 +975,12 @@ pub(super) fn results(
+@@ -879,19 +972,21 @@ pub(super) fn results(
          div()
              .flex()
              .flex_col()
 -            .gap(px(row_gap.unwrap_or(8.)))
 +            .gap(px(row_gap.unwrap_or(16.))) // mod: Home's row gap
              .map(games)
-+            // mod: the page buttons above the games, centered
-+            .child(pagination)
              .children(error)
              .children(cells)
 -            .child(pagination)
              .into_any_element()
      }
  }
-@@ -891,7 +988,8 @@ pub(super) fn results(
- fn pagination(page: &mut CataloguePage, cx: &mut Context<CataloguePage>) -> AnyElement {
+ 
+-fn pagination(page: &mut CataloguePage, cx: &mut Context<CataloguePage>) -> AnyElement {
++/// mod: drawn in the header's summary row (mod.rs), between the result
++/// count and the sort select.
++pub(super) fn pagination(page: &mut CataloguePage, cx: &mut Context<CataloguePage>) -> AnyElement {
      let total = page.count.div_ceil(data::PAGE_SIZE as u64) as usize;
      let current = page.page;
 -    let container = div().flex().justify_end().items_center().mt(px(16.));
-+    // mod: centered, above the games (the column's gap spaces it)
-+    let container = div().flex().justify_center().items_center();
++    // mod: in the header's row, centered between its sides
++    let container = div().flex().justify_center().items_center().flex_none();
      if total <= 1 {
          return container.into_any_element();
      }
 diff --git a/crates/hydra-gpui/src/pages/catalogue/mod.rs b/crates/hydra-gpui/src/pages/catalogue/mod.rs
-index 6c3b2e9..cfcc657 100644
+index 6c3b2e9..989099c 100644
 --- a/crates/hydra-gpui/src/pages/catalogue/mod.rs
 +++ b/crates/hydra-gpui/src/pages/catalogue/mod.rs
 @@ -7,7 +7,7 @@
@@ -691,6 +692,31 @@ index 6c3b2e9..cfcc657 100644
      }
  
      fn sort_options() -> Vec<SelectOption> {
+@@ -857,6 +872,7 @@ impl CataloguePage {
+                     .flex_col()
+                     .gap(px(2.))
+                     .min_w_0()
++                    .flex_1() // mod: the sides share the row around the page buttons
+                     .child(
+                         // span.catalogue__result-count
+                         div()
+@@ -887,12 +903,15 @@ impl CataloguePage {
+                         )
+                     }),
+             )
++            // mod: the page buttons, centered between the count and the sort
++            .child(items::pagination(self, cx))
+             .child(
+                 div()
+                     .flex()
+                     .items_center()
++                    .justify_end()
+                     .gap(px(8.))
+-                    .flex_none()
++                    .flex_1()
+                     .child(
+                         div()
+                             .text_size(px(theme::BODY_SIZE))
 diff --git a/crates/hydra-gpui/src/pages/home.rs b/crates/hydra-gpui/src/pages/home.rs
 index f89bfb7..185b96e 100644
 --- a/crates/hydra-gpui/src/pages/home.rs
