@@ -1,5 +1,5 @@
 diff --git a/crates/hydra-gpui/src/components/game_card.rs b/crates/hydra-gpui/src/components/game_card.rs
-index 49a8d3c..3fe7c2f 100644
+index 49a8d3c..2957c14 100644
 --- a/crates/hydra-gpui/src/components/game_card.rs
 +++ b/crates/hydra-gpui/src/components/game_card.rs
 @@ -15,15 +15,59 @@ use gpui::{
@@ -196,7 +196,25 @@ index 49a8d3c..3fe7c2f 100644
      let painted = backdrop.clone();
      // div.game-card__backdrop's background (over the cover, its z-index -1
      // img): the native gradient, or the theme's in its place
-@@ -294,9 +283,8 @@ pub fn game_card(
+@@ -237,13 +226,14 @@ pub fn game_card(
+                     if themed_backdrop {
+                         return;
+                     }
+-                    // linear-gradient(0deg, rgba(0,0,0,.7) 50%, transparent 100%)
++                    // mod: only behind the text (bottom third): .7 up to 15%,
++                    // clear from 55% (was .7 up to 50%, clear at the top)
+                     window.paint_quad(
+                         gpui::PaintQuad::new(bounds)
+                             .background(linear_gradient(
+                                 0.,
+-                                linear_color_stop(black(0.7), 0.5),
+-                                linear_color_stop(black(0.0), 1.0),
++                                linear_color_stop(black(0.7), 0.15),
++                                linear_color_stop(black(0.0), 0.55),
+                             ))
+                             .corner_radii(radii(3.)),
+                     );
+@@ -294,9 +284,8 @@ pub fn game_card(
                      .absolute()
                      .left_0()
                      .right_0()
@@ -208,7 +226,7 @@ index 49a8d3c..3fe7c2f 100644
                      .px(px(16.))
                      .py(px(8.))
                      .flex()
-@@ -355,17 +343,6 @@ pub fn game_card(
+@@ -355,17 +344,6 @@ pub fn game_card(
                                      .child(card.title.clone()),
                              ),
                      )
@@ -226,7 +244,7 @@ index 49a8d3c..3fe7c2f 100644
                      .child(
                          div()
                              .flex()
-@@ -405,11 +382,30 @@ pub fn game_card(
+@@ -405,11 +383,30 @@ pub fn game_card(
                                              .font_weight(FontWeight::MEDIUM)
                                              .text_color(hex(theme::MUTED))
                                              .child(rating),
@@ -258,7 +276,7 @@ index 49a8d3c..3fe7c2f 100644
          // a theme's .game-card::before / ::after
          .map(|d| crate::custom_theme::apply::over(d, crate::custom_theme::slot::GAME_CARD, 4.))
          // the 1px border over everything
-@@ -422,3 +418,60 @@ pub fn game_card(
+@@ -422,3 +419,60 @@ pub fn game_card(
                  .border_color(theme::border()),
          )
  }
